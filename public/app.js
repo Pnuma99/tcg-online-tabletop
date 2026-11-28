@@ -224,7 +224,7 @@ async function showDeckList(){
  for(const d of decks){const row=document.createElement('div');row.className='deck-row';const name=document.createElement('strong');name.textContent=d.name;const count=document.createElement('span');count.textContent=`${d.heroes.length}/10 Charaktere · ${d.effects.length}/50 Effektkarten`;row.append(name,count,makeButton('Bearbeiten',()=>editDeck(d)),makeButton('Löschen',async()=>{if(confirm(`Deck „${d.name}“ löschen?`)){await removeDeck(d.id);showDeckList()}}));target.append(row)}}catch(e){toast('Decks konnten nicht geladen werden: '+e.message)}
 }
 async function editDeck(existing){
- try{builderCards=await getSaved();builderDeck=existing?structuredClone(existing):{id:(crypto.randomUUID?.()||String(Date.now())+'-'+Math.random()),name:'Neues Deck',heroes:[],effects:[]};builderStage='heroes';$('deckName').value=builderDeck.name;$('deckList').hidden=true;$('deckEditor').hidden=false;renderBuilder()}catch(e){toast('Kartenbibliothek nicht verfügbar: '+e.message)}
+ try{builderCards=await catalogCards();resetBuilderFilters();builderDeck=existing?structuredClone(existing):{id:(crypto.randomUUID?.()||String(Date.now())+'-'+Math.random()),name:'Neues Deck',heroes:[],effects:[]};builderStage='heroes';$('deckName').value=builderDeck.name;$('deckList').hidden=true;$('deckEditor').hidden=false;renderBuilder()}catch(e){toast('Kartenbibliothek nicht verfügbar: '+e.message)}
 }
 function countEffects(id){return builderDeck.effects.filter(x=>x===id).length}
 function renderBuilder(){
@@ -232,13 +232,14 @@ function renderBuilder(){
  $('builderHint').textContent=heroStage?'Bis zu 10 verschiedene Charaktere auswählen.':'Bis zu 50 Effektkarten auswählen, maximal 2 Kopien je Karte.';
  $('builderSelected').textContent=heroStage?`${builderDeck.heroes.length} / 10 Charaktere`:`${builderDeck.effects.length} / 50 Effektkarten`;
  $('builderPrevious').hidden=heroStage;$('builderNext').hidden=!heroStage;$('builderSave').hidden=heroStage;
- $('builderUploadLabel').textContent=heroStage?'＋ Charakterkarten hochladen':'＋ Effektkarten hochladen';
- const grid=$('builderGrid');grid.replaceChildren();const cards=builderCards.filter(c=>c.type===(heroStage?'hero':'action'));
- if(!cards.length){const msg=document.createElement('p');msg.className='hint';msg.textContent='Noch keine passenden Karten gespeichert. Lade sie oben direkt hoch.';grid.append(msg)}
- for(const c of cards){const selected=heroStage?builderDeck.heroes.includes(c.id):countEffects(c.id)>0;const item=document.createElement('button');item.className='builder-card'+(selected?' selected':'');item.type='button';const img=document.createElement('img');img.src=c.image;img.alt=c.name;item.append(img);const label=document.createElement('span');label.textContent=c.name;item.append(label);const counter=document.createElement('b');counter.textContent=heroStage?(selected?'✓':'＋'):`${countEffects(c.id)}/2`;item.append(counter);
- item.onclick=()=>{if(heroStage){if(selected)builderDeck.heroes=builderDeck.heroes.filter(x=>x!==c.id);else if(builderDeck.heroes.length<10)builderDeck.heroes.push(c.id);else return toast('Maximal 10 Charaktere')}else{const n=countEffects(c.id);if(n>=2)builderDeck.effects.splice(builderDeck.effects.indexOf(c.id),1);else if(builderDeck.effects.length<50)builderDeck.effects.push(c.id);else return toast('Maximal 50 Effektkarten')}renderBuilder()};grid.append(item)}
+ const grid=$('builderGrid');grid.replaceChildren();const all=builderCards.filter(c=>c.type===(heroStage?'hero':'action'));
+ for(const [id,field,label] of [['builderFaction','faction','Herkunft'],['builderRole','role','Klasse'],['builderAttack','attackLabel','Angriffsart'],['builderEnergy','energy','Energiekosten']]){const el=$(id),old=el.value;el.replaceChildren(new Option(label+' · Alle',''));for(const v of [...new Set(all.map(c=>c[field]).filter(v=>v!==null&&v!==undefined&&v!==''))].sort())el.add(new Option(String(v),String(v)));el.value=[...el.options].some(o=>o.value===old)?old:'';el.hidden=id==='builderEnergy'?heroStage:(!heroStage&&id!=='builderFaction');}
+ const query=$('builderSearch').value.trim().toLocaleLowerCase('de');const cards=all.filter(c=>c.name.toLocaleLowerCase('de').includes(query)&&[['builderFaction','faction'],['builderRole','role'],['builderAttack','attackLabel'],['builderEnergy','energy']].every(([id,f])=>$(id).hidden||!$(id).value||String(c[f])===$(id).value));
+ const pages=Math.max(1,Math.ceil(cards.length/25));builderPage=Math.min(builderPage,pages-1);$('builderPageInfo').textContent=`Seite ${builderPage+1} / ${pages} · ${cards.length} Karten`;$('builderPagePrev').disabled=builderPage===0;$('builderPageNext').disabled=builderPage>=pages-1;
+ if(!cards.length){const msg=document.createElement('p');msg.className='hint';msg.textContent='Keine passenden Karten. Prüfe Filter oder veröffentliche Karten im Editor.';grid.append(msg)}
+ for(const c of cards.slice(builderPage*25,builderPage*25+25)){const n=heroStage?Number(builderDeck.heroes.includes(c.id)):countEffects(c.id);const item=document.createElement('button');item.className='builder-card'+(n?' selected':'');item.type='button';const img=document.createElement('img');img.src=c.image;img.alt=c.name;img.loading='lazy';item.append(img);const counter=document.createElement('b');counter.textContent=heroStage?(n?'✓':'＋'):`${n}/2`;item.append(counter);item.onclick=()=>{const arr=heroStage?builderDeck.heroes:builderDeck.effects;const buttons=[];if(n<(heroStage?1:2))buttons.push(['Hinzufügen',()=>{if(arr.length>=(heroStage?10:50))return toast('Decklimit erreicht');arr.push(c.id);renderBuilder()}]);if(n)buttons.push(['Entfernen',()=>{arr.splice(arr.indexOf(c.id),1);renderBuilder()}]);showDialog(c.name,c.image,buttons)};grid.append(item)}
 }
-$('builderNext').onclick=()=>{builderStage='effects';renderBuilder()};$('builderPrevious').onclick=()=>{builderStage='heroes';renderBuilder()};$('builderCancel').onclick=showDeckList;
+$('builderNext').onclick=()=>{builderStage='effects';resetBuilderFilters();renderBuilder()};$('builderPrevious').onclick=()=>{builderStage='heroes';resetBuilderFilters();renderBuilder()};$('builderCancel').onclick=showDeckList;
 $('builderSave').onclick=async()=>{const name=$('deckName').value.trim();if(!name)return toast('Bitte einen Decknamen eingeben');if(builderDeck.heroes.length>10||builderDeck.effects.length>50)return toast('Decklimit überschritten');builderDeck.name=name;await putDeck(builderDeck);toast('Deck gespeichert: '+name);showDeckList()};
 async function chooseDeck(){
  if(!state||seat===undefined)return toast('Bitte zuerst einer Lobby beitreten');
@@ -254,11 +255,12 @@ function waitForState(sendAction){return new Promise((resolve,reject)=>{
  ws.addEventListener('message',handler);sendAction();
 })}
 async function loadSavedDeck(deck){
- const cards=await getSaved();const byId=new Map(cards.map(c=>[c.id,c]));const selected=[...deck.heroes,...deck.effects].map(id=>byId.get(id));
+ const cards=await catalogCards();const byId=new Map(cards.map(c=>[c.id,c]));const selected=[...deck.heroes,...deck.effects].map(id=>byId.get(id));
  if(selected.some(c=>!c))return toast('Einige Karten fehlen in der Bibliothek. Bitte Deck bearbeiten.');
  if(!confirm(`„${deck.name}“ laden? Deine bisherigen Karten im aktuellen Raum werden ersetzt.`))return;
  $('loadDeck').disabled=true;
  try{
+  for(const c of selected)if(c.online){const r=await fetch(c.image);if(!r.ok)throw Error('Kartenbild nicht verfügbar: '+c.name);c.image=await compressCard(await r.blob());}
   await waitForState(()=>act('clearMyCards'));
   let i=0;for(const c of selected){await waitForState(()=>act('import',{cards:[{name:c.name,image:c.image,type:c.type,attack:c.attack,hp:c.hp}]}));i++;if(i%5===0||i===selected.length)toast(`Deck wird geladen: ${i}/${selected.length}`)}
   toast(`Deck „${deck.name}“ geladen`);
@@ -266,40 +268,10 @@ async function loadSavedDeck(deck){
 }
 
 
-// Deckbuilder: import cards into the local library without a battle room.
-$('builderUploadFiles').addEventListener('change',async function(event){
- const input=event.target,files=Array.from(input.files||[]);
- const type=builderStage==='heroes'?'hero':'action';
- if(files.length>30){toast('Maximal 30 Bilder gleichzeitig');input.value='';return}
- input.disabled=true;let saved=0,failed=0,skipped=0;
- try{
-  for(let i=0;i<files.length;i++){
-   const f=files[i];
-   const proposed=f.name.replace(/\.[^.]+$/,'').trim()||'Neue Karte';
-   const nameText=prompt(`Karte ${i+1}/${files.length} – Kartenname`,proposed);
-   if(nameText===null){skipped++;continue}
-   const name=nameText.trim();
-   if(!name||name.length>80){failed++;toast('Name muss 1–80 Zeichen haben');continue}
-   let attack=0,hp=1;
-   if(type==='hero'){
-    const a=prompt(`${name} – Angriff (0–99)`,'5');
-    if(a===null){skipped++;continue}
-    const h=prompt(`${name} – maximale Lebenspunkte (1–99)`,'15');
-    if(h===null){skipped++;continue}
-    if(!/^\d+$/.test(a.trim())||!/^\d+$/.test(h.trim())){failed++;toast('Bitte ganze Zahlen eingeben');continue}
-    attack=Number(a);hp=Number(h);
-    if(attack>99||hp<1||hp>99){failed++;toast('Ungültige Werte für '+name);continue}
-   }
-   try{
-    toast(`${name} wird gespeichert (${i+1}/${files.length}) …`);
-    const image=await compressCard(f);
-    await dbRequest('cards','readwrite',store=>store.add({name,image,type,attack,hp}));
-    saved++;
-   }catch(error){failed++;toast(`${name}: ${error.message||'Fehler'}`)}
-  }
-  builderCards=await getSaved();
-  if(builderDeck&&!$('deckEditor').hidden)renderBuilder();
-  toast(`${saved} Karte(n) gespeichert${failed?`, ${failed} fehlgeschlagen`:''}${skipped?`, ${skipped} übersprungen`:''}`);
- }catch(error){toast('Importfehler: '+error.message)}
- finally{input.disabled=false;input.value=''}
-});
+
+let builderPage=0;
+function resetBuilderFilters(){builderPage=0;for(const id of ['builderSearch','builderFaction','builderRole','builderAttack','builderEnergy'])$(id).value='';}
+for(const id of ['builderSearch','builderFaction','builderRole','builderAttack','builderEnergy'])$(id).addEventListener(id==='builderSearch'?'input':'change',()=>{builderPage=0;renderBuilder()});
+$('builderPagePrev').onclick=()=>{builderPage--;renderBuilder()};$('builderPageNext').onclick=()=>{builderPage++;renderBuilder()};
+$('builderReload').onclick=async()=>{try{builderCards=await catalogCards();renderBuilder()}catch(e){toast(e.message)}};
+async function catalogCards(){const local=await getSaved();const base='https://bwekdstpefjaqzhzlzbg.supabase.co',key='sb_publishable__Y3QqMw-zlKc1lj5PSwC-Q_9CrE8h9T';const headers={apikey:key,'Content-Type':'application/json'};const factions={vrakthar:'Vrak’Thar',lichtreich:'Lichtreich',mondreich:'Mondreich',handwerkerland:'Handwerkerland',hafenstadt:'Hafenstadt',nordkontinent:'Nordkontinent'};try{let rows=[];for(let offset=0;;offset+=100){const r=await fetch(base+'/rest/v1/cards?published=eq.true&select=id,name,kind,role,attack_type,attack,health,energy_cost,image_path,editor_data,factions(name)&order=id&limit=100&offset='+offset,{headers});if(!r.ok)throw Error('Katalog nicht erreichbar');const batch=await r.json();rows.push(...batch);if(batch.length<100)break;}const online=[];for(let i=0;i<rows.length;i+=10){const batch=await Promise.all(rows.slice(i,i+10).filter(c=>c.image_path).map(async c=>{const r=await fetch(base+'/storage/v1/object/sign/card-images/'+c.image_path.split('/').map(encodeURIComponent).join('/'),{method:'POST',headers,body:JSON.stringify({expiresIn:3600})});if(!r.ok)return null;const j=await r.json();return {id:c.id,name:c.name,type:c.kind==='hero'?'hero':'action',attack:c.attack||0,hp:c.health||1,role:c.role,faction:c.factions?.name||factions[c.editor_data?.settings?.palette]||'',attackLabel:({melee:'Nahkampf',ranged:'Fernkampf',magic:'Magie'})[c.attack_type],energy:c.energy_cost,image:base+'/storage/v1'+j.signedURL,online:true}}));online.push(...batch.filter(Boolean));} $('builderOnlineStatus').textContent=`${online.length} Online-Karten · ${local.length} bisherige lokale Karten`+(online.length<rows.length?' · Einige Bilder fehlen.':'');return [...online,...local];}catch(e){$('builderOnlineStatus').textContent='Online-Katalog nicht erreichbar. Lokale Karten bleiben verfügbar.';return local;}}

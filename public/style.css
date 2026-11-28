@@ -18,3 +18,5 @@
 .builder-card b{position:absolute;top:6px;right:6px;background:#131b22e8;border:1px solid #bda578;border-radius:5px;padding:3px 5px}
 .selected-count{font-weight:800;color:var(--gold);margin:10px 0}
 @media(max-width:440px){.builder-grid{gap:4px}.builder-card span{font-size:9px}.home-actions button{font-size:16px}}
+
+.builder-grid{grid-template-columns:repeat(5,minmax(0,1fr));max-height:none;overflow:visible;gap:5px}.builder-card{padding:2px}.builder-card b{font-size:10px;padding:1px 3px;top:3px;right:3px}.builder-filters{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.builder-filters input{flex:1 1 100%;min-width:0}.builder-filters select{flex:1 1 120px;min-width:0}.builder-grid>.hint{grid-column:1/-1}
