@@ -17,8 +17,10 @@ function connect(requested){
 }
 $('join').onclick=()=>connect($('code').value.trim().toUpperCase());
 // Reconnect is offered when opening Kampf, not automatically on the main menu.
-const lastRoom=localStorage.getItem('tcg-last-room');if(lastRoom)$('code').value=lastRoom;
-function cardEl(c,fn){let el=document.createElement('div');el.className='card'+(c.exhausted?' exhausted':'');let img=document.createElement('img');img.decoding='async';img.src=c.image;img.alt=c.name;el.append(img);if(c.type==='hero'){let st=document.createElement('div');st.className='stats';st.textContent=`⚔ ${c.effectiveAttack??c.attack} · ♥ ${c.hp}/${c.maxHp} · 🛡 ${c.armor}`;el.append(st)}if(c.type==='hero'&&Object.keys(c.counters||{}).length){let tags=document.createElement('div');tags.className='status-tags';tags.textContent=Object.entries(c.counters).map(([k,v])=>`${k}: ${v}`).join(' | ');el.append(tags)}if(c.type==='hero'&&c.statuses?.length){let tags=document.createElement('div');tags.className='status-tags';tags.textContent=c.statuses.map(x=>`${x.name}: ${x.amount>0?'+':''}${x.amount} ${x.stat==='attack'?'ATK':x.stat==='damageBonus'?'Schaden':'Reduktion'}${x.remaining?' ('+x.remaining+')':''}`).join(' | ');el.append(tags)}el.title=c.name;el.onclick=fn;return el}
+const lastRoom=localStorage.getItem('tcg-last-room');
+const tokenColors=[['Lila','#9333ea'],['Rot','#dc2626'],['Blau','#2563eb'],['Grün','#16a34a'],['Schwarz','#111827'],['Gelb','#eab308'],['Orange','#f97316'],['Weiß','#ffffff']];
+function tokenDot(color,n){const d=document.createElement('span');d.style.cssText='display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;border-radius:50%;border:1px solid #aaa;background:'+color+';color:'+(color==='#ffffff'||color==='#eab308'?'#111':'#fff')+';font:bold 12px Arial;margin:2px';d.textContent=n;return d;}
+function cardEl(c,fn){let el=document.createElement('div');el.className='card'+(c.exhausted?' exhausted':'');let img=document.createElement('img');img.decoding='async';img.src=c.image;img.alt=c.name;el.append(img);if(c.type==='hero'){let st=document.createElement('div');st.className='stats';st.textContent=`⚔ ${c.effectiveAttack??c.attack} · ♥ ${c.hp}/${c.maxHp} · 🛡 ${c.armor}`;el.append(st)}if(c.type==='hero'&&Object.keys(c.counters||{}).some(k=>!k.startsWith('Token:'))){let tags=document.createElement('div');tags.className='status-tags';tags.textContent=Object.entries(c.counters).filter(([k])=>!k.startsWith('Token:')).map(([k,v])=>`${k}: ${v}`).join(' | ');el.append(tags)}if(c.type==='hero'&&c.statuses?.length){let tags=document.createElement('div');tags.className='status-tags';tags.textContent=c.statuses.map(x=>`${x.name}: ${x.amount>0?'+':''}${x.amount} ${x.stat==='attack'?'ATK':x.stat==='damageBonus'?'Schaden':'Reduktion'}${x.remaining?' ('+x.remaining+')':''}`).join(' | ');el.append(tags)}if(c.type==='hero'){const tokens=document.createElement('div');for(const [name,color] of tokenColors){const n=c.counters?.['Token:'+name]||0;if(n>0){const d=tokenDot(color,n);d.title=name;tokens.append(d)}}if(tokens.childNodes.length)el.append(tokens)}el.title=c.name;el.onclick=fn;return el}
 function renderBoard(player,id){
  const target=$(id);target.replaceChildren();const p=state.players[player];
  const title=document.createElement('div');title.className='board-title';title.textContent=(player===seat?'DEINE CHARAKTERE':'GEGNERISCHE CHARAKTERE')+' · '+(p.connected?'● Online':'○ Offline');target.append(title);
@@ -94,6 +96,8 @@ function drawHeroMenu(player,slot,h){
   };
   row.append(minus,text,plus);details.append(row);
  }
+ const tokenHeading=document.createElement('h4');tokenHeading.textContent='Farbige Token';details.append(tokenHeading);
+ for(const [name,color] of tokenColors){const row=document.createElement('div');row.className='stat-row';const key='Token:'+name;const n=h.counters?.[key]||0;const minus=makeButton('−',()=>change(-1)),plus=makeButton('+',()=>change(1));minus.disabled=n<=0;plus.disabled=n>=99;const label=document.createElement('span');label.append(tokenDot(color,n),document.createTextNode(' '+name));function change(delta){const latest=state?.players?.[player]?.heroes?.[slot];if(!latest||latest.id!==h.id)return;const value=Math.max(0,Math.min(99,(latest.counters?.[key]||0)+delta));act('counter',{...x,scope:'hero',name:key,value,remove:value===0});latest.counters??={};if(value)latest.counters[key]=value;else delete latest.counters[key];drawHeroMenu(player,slot,latest)}row.append(minus,label,plus);details.append(row);}
  const condition=document.createElement('div');condition.className='effect-chip';
  condition.textContent=h.exhausted?'Status: Erschöpft':'Status: Aktiv';details.append(condition);
  for(const effect of h.statuses||[]){const el=document.createElement('div');el.className='effect-chip';el.textContent=`${effect.name}: ${effect.amount>0?'+':''}${effect.amount} ${effect.stat} · ${effect.remaining===0?'dauerhaft':effect.remaining+' Runden'}`;details.append(el)}
@@ -142,83 +146,29 @@ async function compressCard(file,compact=false){
     throw Error('Bild ist nach Komprimierung noch zu groß');
   }finally{source.close?.();if(objectUrl)URL.revokeObjectURL(objectUrl)}
 }
-async function importFiles(e,type){
- const input=e.target,files=[...input.files];
- if(files.length>30){toast('Maximal 30 Karten pro Import');input.value='';return}
- input.disabled=true;let done=0,failed=0;
- try{
-  for(let i=0;i<files.length;i++){
-   const f=files[i],defaultName=f.name.replace(/\\.[^.]+$/,'').trim()||'Neue Karte';
-   const nameInput=prompt(`Karte ${i+1}/${files.length} – Name:`,defaultName);
-   if(nameInput===null)continue;
-   const name=nameInput.trim();
-   if(!name||name.length>80){failed++;toast('Name muss 1–80 Zeichen haben');continue}
-   let attack=0,hp=1;
-   if(type==='hero'){
-    const a=prompt(`${name} – Angriff:`,String($('attack').value||5));
-    if(a===null)continue;
-    const h=prompt(`${name} – maximale KP:`,String($('hp').value||15));
-    if(h===null)continue;
-    attack=Number(a);hp=Number(h);
-    if(!Number.isInteger(attack)||attack<0||attack>99||!Number.isInteger(hp)||hp<1||hp>99){failed++;toast('Ungültige Werte für '+name);continue}
-   }
-   toast(`Karte ${i+1}/${files.length} wird verarbeitet …`);
-   try{
-    const image=await compressCard(f);
-    if(ws?.readyState!==WebSocket.OPEN)throw Error('Keine Serververbindung');
-    // Wait for acknowledgement before storing the card in the local library.
-    await new Promise((resolve,reject)=>{
-     const timeout=setTimeout(()=>{ws.removeEventListener('message',onMessage);reject(Error('Server antwortet nicht'))},15000);
-     function onMessage(event){
-      let msg;try{msg=JSON.parse(event.data)}catch{return}
-      if(msg.type!=='state'&&msg.type!=='error')return;
-      clearTimeout(timeout);ws.removeEventListener('message',onMessage);
-      if(msg.type==='error')reject(Error(msg.message||'Import fehlgeschlagen'));else resolve();
-     }
-     ws.addEventListener('message',onMessage);
-     act('import',{cards:[{name,image,type,attack,hp}]});
-    });
-    await saveCard({name,image,type,attack,hp});
-    done++;
-   }catch(err){failed++;toast(`${name}: ${err.message}`)}
-  }
-  toast(`${done} Karte(n) importiert${failed?`, ${failed} fehlgeschlagen`:''}`);
- }finally{input.disabled=false;input.value=''}
-}
-$('heroFiles').onchange=e=>importFiles(e,'hero');$('actionFiles').onchange=e=>importFiles(e,'action');
-
 // Browser-local library: survives refreshes, not device changes or clearing site data.
 function dbOpen(){return new Promise((resolve,reject)=>{const req=indexedDB.open('tcg-card-library',2);req.onupgradeneeded=()=>{const db=req.result;if(!db.objectStoreNames.contains('cards'))db.createObjectStore('cards',{keyPath:'id',autoIncrement:true});if(!db.objectStoreNames.contains('decks'))db.createObjectStore('decks',{keyPath:'id'});};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
 async function saveCard(card){try{const db=await dbOpen();await new Promise((resolve,reject)=>{const tx=db.transaction('cards','readwrite');tx.objectStore('cards').add(card);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)});db.close()}catch(e){toast('Karte im Spiel, lokale Speicherung fehlgeschlagen')}}
 async function getSaved(){const db=await dbOpen();const rows=await new Promise((resolve,reject)=>{const tx=db.transaction('cards','readonly');const req=tx.objectStore('cards').getAll();req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});db.close();return rows}
 async function deleteSaved(id){const db=await dbOpen();await new Promise((resolve,reject)=>{const tx=db.transaction('cards','readwrite');tx.objectStore('cards').delete(id);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)});db.close()}
-$('library').onclick=async()=>{
- try{
-  const rows=await getSaved();
-  const buttons=rows.map(c=>[c.name+' · '+(c.type==='hero'?'Charakter':'Effekt'),()=>{
-    showDialog(c.name,c.image,[
-      ['In diesen Raum importieren',()=>act('import',{cards:[{name:c.name,image:prepared.get(c.id)||c.image,type:c.type,attack:c.attack,hp:c.hp}]})],
-      ['Aus Bibliothek löschen',async()=>{if(confirm('Lokal gespeicherte Karte löschen?')){await deleteSaved(c.id);toast('Lokal gelöscht')}}]
-    ]);
-  }]);
-  showDialog('Lokale Kartenbibliothek ('+rows.length+')',null,buttons);
- }catch(e){toast('Bibliothek nicht verfügbar: '+e.message)}
-};
 window.addEventListener('error',e=>{console.error('TCG Fehler:',e.message);toast('App-Fehler: '+e.message)});
 
 // ---- Main menu and local deckbuilder ----
 let builderDeck=null,builderStage='heroes',builderCards=[];
 function showPage(page){for(const id of ['home','lobby','deckbuilder','game'])$(id).hidden=id!==page;window.scrollTo(0,0)}
-$('goBattle').onclick=()=>{showPage('lobby');if(lastRoom)$('code').value=lastRoom};
+$('goBattle').onclick=()=>{showPage('lobby');$('code').value=''};
 $('goBuilder').onclick=()=>{showPage('deckbuilder');showDeckList()};
 $('battleBack').onclick=()=>showPage('home');
 $('builderBack').onclick=()=>{if(!$('deckEditor').hidden){$('deckEditor').hidden=true;$('deckList').hidden=false}else showPage('home')};
 $('gameHome').onclick=()=>showPage('home');
 function dbRequest(store,mode,work){return dbOpen().then(db=>new Promise((resolve,reject)=>{const tx=db.transaction(store,mode);let result;try{result=work(tx.objectStore(store))}catch(e){db.close();reject(e);return}tx.oncomplete=()=>{db.close();resolve(result?.result)};tx.onerror=()=>{db.close();reject(tx.error)}}))}
-const getDecks=()=>dbRequest('decks','readonly',store=>store.getAll());
-const putDeck=d=>dbRequest('decks','readwrite',store=>store.put(d));
-const removeDeck=id=>dbRequest('decks','readwrite',store=>store.delete(id));
+const localDecksGet=()=>dbRequest('decks','readonly',store=>store.getAll());
+const localDecksPut=d=>dbRequest('decks','readwrite',store=>store.put(d));
+const localDecksRemove=id=>dbRequest('decks','readwrite',store=>store.delete(id));
 function makeButton(label,fn){const b=document.createElement('button');b.textContent=label;b.onclick=fn;return b}
+const getDecks=()=>window.playerDecks?window.playerDecks.get():localDecksGet();
+const putDeck=d=>window.playerDecks?window.playerDecks.put(d):localDecksPut(d);
+const removeDeck=id=>window.playerDecks?window.playerDecks.remove(id):localDecksRemove(id);
 async function showDeckList(){
  $('deckEditor').hidden=true;$('deckList').hidden=false;const target=$('deckList');target.replaceChildren();
  target.append(makeButton('＋ Neues Deck erstellen',()=>editDeck(null)));
@@ -230,7 +180,7 @@ async function editDeck(existing){
 }
 function countEffects(id){return builderDeck.effects.filter(x=>x===id).length}
 function renderBuilder(){
- const heroStage=builderStage==='heroes';$('builderStep').textContent=heroStage?'1 / 2 · CHARAKTERE AUSWÄHLEN':'2 / 2 · EFFEKTFKARTEN AUSWÄHLEN';
+ const heroStage=builderStage==='heroes';$('tabHeroes').disabled=heroStage;$('tabEffects').disabled=!heroStage;$('builderStep').textContent=heroStage?'1 / 2 · CHARAKTERE AUSWÄHLEN':'2 / 2 · EFFEKTKARTEN AUSWÄHLEN';
  $('builderHint').textContent=heroStage?'Bis zu 10 verschiedene Charaktere auswählen.':'Bis zu 50 Effektkarten auswählen, maximal 2 Kopien je Karte.';
  $('builderSelected').textContent=heroStage?`${builderDeck.heroes.length} / 10 Charaktere`:`${builderDeck.effects.length} / 50 Effektkarten`;
  $('builderPrevious').hidden=heroStage;$('builderNext').hidden=!heroStage;$('builderSave').hidden=heroStage;
@@ -239,10 +189,10 @@ function renderBuilder(){
  const query=$('builderSearch').value.trim().toLocaleLowerCase('de');const cards=all.filter(c=>c.name.toLocaleLowerCase('de').includes(query)&&[['builderFaction','faction'],['builderRole','role'],['builderAttack','attackLabel'],['builderEnergy','energy']].every(([id,f])=>$(id).hidden||!$(id).value||String(c[f])===$(id).value));
  const pages=Math.max(1,Math.ceil(cards.length/25));builderPage=Math.min(builderPage,pages-1);$('builderPageInfo').textContent=`Seite ${builderPage+1} / ${pages} · ${cards.length} Karten`;$('builderPagePrev').disabled=builderPage===0;$('builderPageNext').disabled=builderPage>=pages-1;
  if(!cards.length){const msg=document.createElement('p');msg.className='hint';msg.textContent='Keine passenden Karten. Prüfe Filter oder veröffentliche Karten im Editor.';grid.append(msg)}
- for(const c of cards.slice(builderPage*25,builderPage*25+25)){const n=heroStage?Number(builderDeck.heroes.includes(c.id)):countEffects(c.id);const item=document.createElement('button');item.className='builder-card'+(n?' selected':'');item.type='button';const img=document.createElement('img');img.src=variantImage(c,builderDeck);img.alt=c.name;img.loading='lazy';img.decoding='async';item.append(img);const counter=document.createElement('b');counter.textContent=heroStage?(n?'✓':'＋'):`${n}/2`;item.append(counter);const updateItem=()=>{const n=heroStage?Number(builderDeck.heroes.includes(c.id)):countEffects(c.id);item.classList.toggle('selected',!!n);counter.textContent=heroStage?(n?'✓':'＋'):`${n}/2`;$('builderSelected').textContent=heroStage?`${builderDeck.heroes.length} / 10 Charaktere`:`${builderDeck.effects.length} / 50 Effektkarten`;const url=variantImage(c,builderDeck);if(img.getAttribute('src')!==url)img.src=url;};item.onclick=()=>{const n=heroStage?Number(builderDeck.heroes.includes(c.id)):countEffects(c.id);const arr=heroStage?builderDeck.heroes:builderDeck.effects;const buttons=[];if(n<(heroStage?1:2))buttons.push(['Hinzufügen',()=>{if(arr.length>=(heroStage?10:50))return toast('Decklimit erreicht');arr.push(c.id);updateItem()}]);if(n)buttons.push(['Entfernen',()=>{arr.splice(arr.indexOf(c.id),1);updateItem()}]);if(c.variants?.length){for(const v of [{id:'',name:'Standard'},...c.variants])buttons.push(['Artwork: '+v.name,()=>{builderDeck.artworks??={};builderDeck.artworks[c.id]=v.id;updateItem()}]);}showDialog(c.name,variantImage(c,builderDeck),buttons)};grid.append(item)}
+ for(const c of cards.slice(builderPage*25,builderPage*25+25)){const n=heroStage?Number(builderDeck.heroes.includes(c.id)):countEffects(c.id);const item=document.createElement('button');item.className='builder-card'+(n?' selected':'');item.type='button';const img=document.createElement('img');img.src=variantImage(c,builderDeck);img.alt=c.name;img.loading='lazy';img.decoding='async';item.append(img);const counter=document.createElement('b');counter.textContent=heroStage?(n?'✓':'＋'):`${n}/2`;item.append(counter);const updateItem=()=>{const n=heroStage?Number(builderDeck.heroes.includes(c.id)):countEffects(c.id);item.classList.toggle('selected',!!n);counter.textContent=heroStage?(n?'✓':'＋'):`${n}/2`;$('builderSelected').textContent=heroStage?`${builderDeck.heroes.length} / 10 Charaktere`:`${builderDeck.effects.length} / 50 Effektkarten`;const url=variantImage(c,builderDeck);if(img.getAttribute('src')!==url)img.src=url;};item.onclick=()=>{const n=heroStage?Number(builderDeck.heroes.includes(c.id)):countEffects(c.id);const arr=heroStage?builderDeck.heroes:builderDeck.effects;const buttons=[];if(n<(heroStage?1:2))buttons.push(['Hinzufügen',()=>{if(arr.length>=(heroStage?10:50))return toast('Decklimit erreicht');arr.push(c.id);updateItem()}]);if(!heroStage&&n===0&&arr.length<=48)buttons.push(['2 Exemplare hinzufügen',()=>{if(countEffects(c.id)!==0||arr.length>48)return toast('Decklimit erreicht');arr.push(c.id,c.id);updateItem()}]);if(n)buttons.push(['Entfernen',()=>{arr.splice(arr.indexOf(c.id),1);updateItem()}]);if(c.variants?.length){for(const v of [{id:'',name:'Standard'},...c.variants])buttons.push(['Artwork: '+v.name,()=>{builderDeck.artworks??={};builderDeck.artworks[c.id]=v.id;updateItem()}]);}showDialog(c.name,variantImage(c,builderDeck),buttons)};grid.append(item)}
 }
-$('builderNext').onclick=()=>{builderStage='effects';resetBuilderFilters();renderBuilder()};$('builderPrevious').onclick=()=>{builderStage='heroes';resetBuilderFilters();renderBuilder()};$('builderCancel').onclick=showDeckList;
-$('builderSave').onclick=async()=>{const name=$('deckName').value.trim();if(!name)return toast('Bitte einen Decknamen eingeben');if(builderDeck.heroes.length>10||builderDeck.effects.length>50)return toast('Decklimit überschritten');builderDeck.name=name;await putDeck(builderDeck);toast('Deck gespeichert: '+name);showDeckList()};
+$('tabHeroes').onclick=()=>{builderStage='heroes';resetBuilderFilters();renderBuilder()};$('tabEffects').onclick=()=>{builderStage='effects';resetBuilderFilters();renderBuilder()};$('builderNext').onclick=()=>{builderStage='effects';resetBuilderFilters();renderBuilder()};$('builderPrevious').onclick=()=>{builderStage='heroes';resetBuilderFilters();renderBuilder()};$('builderCancel').onclick=showDeckList;
+$('builderSave').onclick=async()=>{const name=$('deckName').value.trim();if(!name)return toast('Bitte einen Decknamen eingeben');if(builderDeck.heroes.length>10||builderDeck.effects.length>50)return toast('Decklimit überschritten');builderDeck.name=name;try{await putDeck(builderDeck)}catch(e){return toast(e.message)};toast('Deck gespeichert: '+name);showDeckList()};
 async function chooseDeck(){
  if(!state||seat===undefined)return toast('Bitte zuerst einer Lobby beitreten');
  const decks=await getDecks();if(!decks.length)return toast('Erstelle zuerst ein Deck im Deckbuilder');
@@ -265,7 +215,8 @@ async function loadSavedDeck(deck){
   const prepared=new Map();for(const c of selected)if(c.online&&!prepared.has(c.id)){const r=await fetch(variantImage(c,deck));if(!r.ok)throw Error('Kartenbild nicht verfügbar: '+c.name);prepared.set(c.id,await compressCard(await r.blob(),true));}
   await waitForState(()=>act('clearMyCards'));
   let i=0;for(const c of selected){await waitForState(()=>act('import',{cards:[{name:c.name,image:prepared.get(c.id)||c.image,type:c.type,attack:c.attack,hp:c.hp}]}));i++;if(i%5===0||i===selected.length)toast(`Deck wird geladen: ${i}/${selected.length}`)}
-  toast(`Deck „${deck.name}“ geladen`);
+  await waitForState(()=>act('shuffle'));
+  toast(`Deck „${deck.name}“ geladen und gemischt`);
  }catch(e){toast('Laden unterbrochen: '+e.message+' (erneut laden)')}finally{$('loadDeck').disabled=false}
 }
 

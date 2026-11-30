@@ -106,7 +106,7 @@ function drawFrameShimmer(full){
 }
 
 function render(){
- const spell=V("cardKind")==="magic"; for(const id of ["attack","hp","attackType","active","rage"])$(id).closest("label").hidden=spell; $("energyCost").closest("label").hidden=!spell; $("passive").closest("label").firstChild.textContent=spell?"Karteneffekt":"Passive Fähigkeit";
+ const spell=V("cardKind")==="magic"; for(const id of ["attack","hp","attackType","active","rage","flavor","flavorFont"])$(id).closest("label").hidden=spell; $("energyCost").closest("label").hidden=!spell; $("passive").closest("label").firstChild.textContent=spell?"Karteneffekt":"Passive Fähigkeit";
  const frameColor=frameTone();
  const W=791,H=1087;C.width=W;C.height=H;ctx.clearRect(0,0,W,H);
  const full=$('fullArt').checked&&!!artwork;
@@ -182,7 +182,7 @@ function render(){
  }
  const sz=num('font'),lh=sz*num('line')/100, family=V('fontFamily');
  const labels=spell?[['passive','Karteneffekt:']]:[['passive','Passive Fähigkeit:'],['active','Aktive Fähigkeit:'],['rage','Zorn-Effekt:']];
- const panelTop=783, panelBottom=971, space=8;
+ const panelTop=783, panelBottom=V("cardKind")==="magic"?1040:971, space=8;
  function badgeWidth(label,fs){ctx.font=`italic ${Math.max(16,fs*.75)}px Arial`;return Math.ceil(ctx.measureText(label).width)+19}
  function effectTokens(id){
   const raw=V(id).trim(), colon=raw.indexOf(':');
@@ -223,10 +223,10 @@ function render(){
   }
   y=sepY+fs*.85+space;
  }
- ctx.strokeStyle=activeColor();ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(55,992);ctx.lineTo(735,992);ctx.stroke();
+ if(V("cardKind")!=="magic"){ctx.strokeStyle=activeColor();ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(55,992);ctx.lineTo(735,992);ctx.stroke();
  // Diamond ornament.
  polygon([[395,984],[405,994],[395,1004],[385,994]],'#f5f2f6',activeColor(),3);
- drawFit(V('flavor'),395,1034,663,num('flavorFont'),$('whiteEffects').checked?'#fff':'#17151a','center',V('fontFamily'));
+ drawFit(V('flavor'),395,1034,663,num('flavorFont'),$('whiteEffects').checked?'#fff':'#17151a','center',V('fontFamily'));}
  if($('ornamentFrame').checked){
   ctx.save();ctx.strokeStyle='rgba(235,220,246,.30)';ctx.lineWidth=1.4;
   for(const [x,y,sx,sy] of [[49,124,1,1],[742,124,-1,1],[49,1046,1,-1],[742,1046,-1,-1]]){
