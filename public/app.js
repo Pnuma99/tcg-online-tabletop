@@ -49,6 +49,7 @@ function render(){
  $('enemyDeck').textContent=enemy.deckCount;$('enemyEnergy').textContent=`${enemy.energy}/${enemy.maxEnergy}`;
  $('enemyDiscardCount').textContent=enemy.discard.length;
  $('energy').textContent=`${p.energy} / ${p.maxEnergy}`;
+ $('tempEnergy').textContent=p.tempEnergy??0;$('enemyTempEnergy').textContent=enemy.tempEnergy??0;
  $('deckCount').textContent=p.deckCount+' Karten';$('handCount').textContent=p.hand.length+' Karten';
  $('heroCount').textContent=p.heroPool.length+' Karten';$('discardCount').textContent=p.discard.length+' Karten';
  if(changedZone('heroPool',[selected,p.heroPool])){$('heroPool').replaceChildren();for(const c of p.heroPool){const el=cardEl(c,()=>showDialog(c.name,c.image,[['Aufstellung wählen',()=>{selected=c.id;render();toast('Freies Charakterfeld auswählen')}],['Karte löschen',()=>{if(confirm('Karte wirklich löschen?'))act('deleteCard',{cardId:c.id,zone:'heroPool'})}] ]));if(selected===c.id)el.style.outline='3px solid #e9c665';$('heroPool').append(el)}}
@@ -111,7 +112,7 @@ function showDiscard(player){const cards=state.players[player].discard;showDialo
 $('browseDiscard').onclick=()=>showDiscard(seat);$('enemyDiscard').onclick=()=>showDiscard(1-seat);
 $('recycle').onclick=()=>act('recycle');$('cleanup').onclick=()=>{if(confirm('Anfrage an den Gegner senden: gesamtes Spielfeld für beide Spieler zurücksetzen?'))act('requestCleanup')};
 $('approve').onclick=()=>act('respondApproval',{approve:true});$('deny').onclick=()=>act('respondApproval',{approve:false});
-$('close').onclick=()=>$('cardDialog').close();$('end').onclick=()=>act('endTurn');$('draw').onclick=()=>act('draw');$('shuffle').onclick=()=>act('shuffle');$('energyMinus').onclick=()=>act('energy',{player:seat,amount:-1});$('energyPlus').onclick=()=>act('energy',{player:seat,amount:1});$('maxMinus').onclick=()=>act('maxEnergy',{player:seat,amount:-1});$('maxPlus').onclick=()=>act('maxEnergy',{player:seat,amount:1});$('roll20').onclick=()=>act('roll',{sides:20});
+$('close').onclick=()=>$('cardDialog').close();$('end').onclick=()=>act('endTurn');$('draw').onclick=()=>act('draw');$('shuffle').onclick=()=>act('shuffle');$('tempMinus').onclick=()=>act('tempEnergy',{player:seat,amount:-1});$('tempPlus').onclick=()=>act('tempEnergy',{player:seat,amount:1});$('energyMinus').onclick=()=>act('energy',{player:seat,amount:-1});$('energyPlus').onclick=()=>act('energy',{player:seat,amount:1});$('maxMinus').onclick=()=>act('maxEnergy',{player:seat,amount:-1});$('maxPlus').onclick=()=>act('maxEnergy',{player:seat,amount:1});$('roll20').onclick=()=>act('roll',{sides:20});
 // Convert large iPhone photos to compact WebP/JPEG before sending them to the room.
 // Server currently limits each data URL to 650,000 characters; keep well below that.
 async function compressCard(file,compact=false){
