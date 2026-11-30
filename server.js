@@ -11,18 +11,18 @@ const now=()=>Date.now();
 const server=http.createServer((req,res)=>{
  const pathname=new URL(req.url,'http://localhost').pathname;
  const file=pathname==='/'?'index.html':pathname.slice(1);
- if(!['index.html','app.js','style.css','editor.html',...['attack','hp','combat','passive','active','rage','sword-symbol','heart-symbol'].map(x=>'editor-assets/'+x+'.png'),...['tank','heiler','nahkaempfer'].flatMap(x=>['role-icons/'+x+'.png','editor-assets/Role-Icons/'+x+'.png','editor-assets/role-icons/'+x+'.png'])].includes(file)){res.writeHead(404);return res.end('Not found')}
+ if(!['index.html','app.js','accounts.js','style.css','editor.html',...['attack','hp','combat','passive','active','rage','sword-symbol','heart-symbol'].map(x=>'editor-assets/'+x+'.png'),...['tank','heiler','nahkaempfer'].flatMap(x=>['role-icons/'+x+'.png','editor-assets/Role-Icons/'+x+'.png','editor-assets/role-icons/'+x+'.png'])].includes(file)){res.writeHead(404);return res.end('Not found')}
  if(!fs.existsSync(path.join(root,file))){res.writeHead(404);return res.end('Not found')}
  const mime=file.endsWith('.png')?'image/png':file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html';
  res.writeHead(200,{'Content-Type':mime+'; charset=utf-8','Cache-Control':'no-store'});fs.createReadStream(path.join(root,file)).pipe(res);
 });
 const wss=new WebSocketServer({server,maxPayload:5*1024*1024});
-const makePlayer=()=>({counters:{},token:crypto.randomUUID(),socket:null,energy:5,maxEnergy:5,heroes:Array(6).fill(null),heroPool:[],activeSpell:null,deck:[],hand:[],discard:[]});
+const makePlayer=()=>({counters:{},token:crypto.randomUUID(),socket:null,energy:5,maxEnergy:5,tempEnergy:0,heroes:Array(6).fill(null),heroPool:[],activeSpell:null,deck:[],hand:[],discard:[]});
 const makeRoom=()=>({players:[makePlayer(),makePlayer()],turn:0,round:1,log:[],pending:null,emptySince:null});
 const send=(ws,obj)=>{if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify(obj))};
 const log=(r,s)=>{r.log.unshift(s);r.log=r.log.slice(0,35)};
 const publicCard=(c)=>({id:c.id,name:c.name,image:c.image,type:c.type,attack:c.attack,baseAttack:c.baseAttack??c.attack,hp:c.hp,maxHp:c.maxHp,armor:c.armor,counters:c.counters||{},exhausted:c.exhausted,statuses:c.statuses||[],effectiveAttack:Math.max(0,c.attack+(c.statuses||[]).filter(x=>x.stat==='attack').reduce((n,x)=>n+x.amount,0))});
-function snapshot(r,viewer){return {type:'state',you:viewer,turn:r.turn,round:r.round,log:r.log,pending:r.pending?{kind:r.pending.kind,requester:r.pending.requester,name:r.pending.name||''}:null,players:r.players.map((p,i)=>({connected:!!p.socket&&p.socket.readyState===WebSocket.OPEN,energy:p.energy,maxEnergy:p.maxEnergy,counters:p.counters,heroes:p.heroes.map(h=>h?publicCard(h):null),heroPool:p.heroPool.map(publicCard),activeSpell:p.activeSpell?publicCard(p.activeSpell):null,hand:i===viewer?p.hand.map(publicCard):Array(p.hand.length).fill(null),deckCount:p.deck.length,discard:p.discard.map(publicCard)}))}}
+function snapshot(r,viewer){return {type:'state',you:viewer,turn:r.turn,round:r.round,log:r.log,pending:r.pending?{kind:r.pending.kind,requester:r.pending.requester,name:r.pending.name||''}:null,players:r.players.map((p,i)=>({connected:!!p.socket&&p.socket.readyState===WebSocket.OPEN,energy:p.energy,maxEnergy:p.maxEnergy,tempEnergy:p.tempEnergy,counters:p.counters,heroes:p.heroes.map(h=>h?publicCard(h):null),heroPool:p.heroPool.map(publicCard),activeSpell:p.activeSpell?publicCard(p.activeSpell):null,hand:i===viewer?p.hand.map(publicCard):Array(p.hand.length).fill(null),deckCount:p.deck.length,discard:p.discard.map(publicCard)}))}}
 function broadcast(r){r.players.forEach((p,i)=>send(p.socket,snapshot(r,i)))}
 const bounded=(v,min,max)=>Math.max(min,Math.min(max,Number.isFinite(Number(v))?Math.trunc(Number(v)):min));
 const getCard=(p,id)=>p.hand.findIndex(c=>c.id===id);
@@ -53,7 +53,7 @@ function action(r,who,m){const p=r.players[who],op=r.players[1-who];const target
    for(const pl of r.players){for(const hero of pl.heroes){if(hero){hero.hp=hero.maxHp;hero.armor=0;hero.exhausted=false;hero.statuses=[];hero.counters={};pl.heroPool.push(hero)}}
     pl.heroes=Array(6).fill(null);if(pl.activeSpell){pl.discard.push(pl.activeSpell);pl.activeSpell=null}
     pl.deck.push(...pl.hand.splice(0),...pl.discard.splice(0));for(let i=pl.deck.length-1;i>0;i--){const j=crypto.randomInt(i+1);[pl.deck[i],pl.deck[j]]=[pl.deck[j],pl.deck[i]]}
-    pl.energy=pl.maxEnergy;
+    pl.energy=pl.maxEnergy;pl.tempEnergy=0;
    }
    log(r,`Beide Spieler bestätigen das vollständige Aufräumen`);
   }break;
@@ -120,9 +120,10 @@ function action(r,who,m){const p=r.players[who],op=r.players[1-who];const target
   const absorbed=Math.min(raw,h.armor);h.armor-=absorbed;h.hp=Math.max(0,h.hp-(raw-absorbed));source.exhausted=true;
   log(r,`${source.name} greift ${h.name} an: ${raw-absorbed} HP-Schaden (${absorbed} Rüstung)`);break;
  }
+ case 'tempEnergy':if(m.player!==who)throw Error('Nur eigene Energie');p.tempEnergy=bounded(p.tempEnergy+bounded(m.amount,-99,99),0,9999);break;
  case 'energy':if(m.player!==who)throw Error('Nur eigene Energie');p.energy=bounded(p.energy+bounded(m.amount,-99,99),0,p.maxEnergy);break;
  case 'maxEnergy':if(m.player!==who)throw Error('Nur eigene Energie');p.maxEnergy=bounded(p.maxEnergy+bounded(m.amount,-99,99),0,20);p.energy=Math.min(p.energy,p.maxEnergy);break;
- case 'endTurn':if(r.turn!==who)throw Error('Nicht dein Zug');for(const hero of p.heroes){if(!hero)continue;hero.statuses=(hero.statuses||[]).filter(e=>{if(e.remaining===0)return true;e.remaining--;if(e.remaining===0){log(r,`${hero.name}: ${e.name} läuft ab`);return false}return true})}r.turn=1-who;if(r.turn===0)r.round++;log(r,`Spieler ${who+1} beendet den Zug`);break;
+ case 'endTurn':if(r.turn!==who)throw Error('Nicht dein Zug');p.tempEnergy=0;for(const hero of p.heroes){if(!hero)continue;hero.statuses=(hero.statuses||[]).filter(e=>{if(e.remaining===0)return true;e.remaining--;if(e.remaining===0){log(r,`${hero.name}: ${e.name} läuft ab`);return false}return true})}r.turn=1-who;if(r.turn===0)r.round++;log(r,`Spieler ${who+1} beendet den Zug`);break;
  default:throw Error('Unbekannte Aktion');
  }}
 wss.on('connection',ws=>{let roomId=null,seat=null;ws.on('message',raw=>{try{const m=JSON.parse(raw.toString());if(!roomId){if(m.type!=='join')throw Error('Bitte Raum betreten');let code=String(m.code||'').toUpperCase().trim();if(!code){do{code=crypto.randomBytes(3).toString('hex').toUpperCase()}while(rooms.has(code));rooms.set(code,makeRoom())}const r=rooms.get(code);if(!r)throw Error('Raum nicht gefunden oder 30-Minuten-Frist abgelaufen');let i=r.players.findIndex(p=>p.token===m.token&&m.token);if(i<0)i=r.players.findIndex(p=>!p.socket&&!p.reservedUntil);if(i<0)throw Error('Raum voll oder Plätze für Wiederverbindung reserviert');const p=r.players[i];if(p.socket&&p.socket!==ws)p.socket.close();p.socket=ws;p.reservedUntil=null;r.emptySince=null;roomId=code;seat=i;send(ws,{type:'joined',code,token:p.token,seat:i});log(r,`Spieler ${i+1} verbunden`);broadcast(r);return}
