@@ -1,4 +1,4 @@
-const $=id=>document.getElementById(id);let ws,seat,code,state,selected=null,openedHero=null;
+const $=id=>document.getElementById(id);let autoMode=false;let ws,seat,code,state,selected=null,openedHero=null;
 function toast(s){$('toast').textContent=s;$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',3500)}
 function send(o){if(ws?.readyState===1)ws.send(JSON.stringify(o))}function act(action,extra={}){send({type:'action',action,...extra})}
 let reconnectTimer=null,manualCode=null;
@@ -6,8 +6,9 @@ function connect(requested){
   manualCode=requested;zoneKeys.clear();
   if(ws&&ws.readyState<=1)ws.close();
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
-  ws.onopen=()=>send({type:'join',code:requested,token:requested?localStorage.getItem('tcg-token-'+requested):null});
+  ws.onopen=()=>send({type:'join',auto:autoMode,code:requested,token:requested?localStorage.getItem('tcg-token-'+requested):null});
   ws.onmessage=e=>{const m=JSON.parse(e.data);
+    if(m.type==='deckView'){showDialog('Eigenes Deck',null,m.cards.map(c=>[c.name,()=>showDialog(c.name,c.image,[['Auf Hand nehmen und mischen',()=>act('takeDeck',{cardId:c.id})]])]));return}
     if(m.type==='error'){toast(m.message);return}
     if(m.type==='joined'){seat=m.seat;code=m.code;manualCode=code;localStorage.setItem('tcg-token-'+code,m.token);localStorage.setItem('tcg-last-room',code);$('room').textContent='Lobby '+code+' · Spieler '+(seat+1);$('home').hidden=true;$('deckbuilder').hidden=true;$('lobby').hidden=true;$('game').hidden=false;$('status').textContent='Online';if(reconnectTimer){clearTimeout(reconnectTimer);reconnectTimer=null}}
     if(m.type==='state'){state=m;render();renderApproval();refreshOpenedHero()}
@@ -32,7 +33,7 @@ function renderBoard(player,id){
  // Enemy order reversed to keep back row farther from the center.
  for(const line of (player===seat?[0,1]:[1,0])){const row=document.createElement('div');row.className='line';
   for(let col=0;col<3;col++){const slot=line*3+col,div=document.createElement('div');div.className='slot';const h=p.heroes[slot];
-   if(h)div.append(battlefieldHero(h,()=>openHero(player,slot,h)));
+   if(h?.hidden){div.textContent="◆ Verdeckt";div.classList.add("back")}else if(h)div.append(battlefieldHero(h,()=>openHero(player,slot,h)));
    else{div.classList.add('empty');div.textContent=(line===0?'Front':'Rück')+' '+(col+1);div.onclick=()=>{if(player===seat&&selected){act('place',{player,slot,cardId:selected});selected=null}}}
    row.append(div)}target.append(row)}
  if(player===seat)target.append(spell);
@@ -43,7 +44,7 @@ function render(){
  const p=state.players[seat],enemy=state.players[1-seat];
  for(const [player,id] of [[1-seat,'enemy'],[seat,'self']]){const q=state.players[player];if(changedZone(id,[q.connected,q.heroes,q.activeSpell]))renderBoard(player,id);}
  $('turn').textContent=`Runde ${state.round} · ${state.turn===seat?'Du bist am Zug':'Gegner am Zug'}`;
- $('end').disabled=state.turn!==seat;
+ $('end').disabled=state.turn!==seat||(state.auto&&state.phase!=='battle');$('readySetup').hidden=state.phase!=='setup';$('readySetup').disabled=p.ready;$('startRoll').hidden=state.phase!=='roll';$('startRoll').disabled=p.roll!==null;if(state.phase==='setup')$('turn').textContent='Verdeckte Aufstellung · '+p.heroes.filter(Boolean).length+'/3';if(state.phase==='roll')$('turn').textContent='Startwurf · '+(p.roll??'–')+' : '+(enemy.roll??'–');
  $('enemyHandCount').textContent=enemy.hand.length+' Karten';
  if(changedZone('enemyHand',enemy.hand.length))$('enemyHand').replaceChildren(...enemy.hand.map(()=>{let el=document.createElement('div');el.className='back';return el}));
  $('enemyDeck').textContent=enemy.deckCount;$('enemyEnergy').textContent=`${enemy.energy}/${enemy.maxEnergy}`;
@@ -59,7 +60,7 @@ function render(){
 }
 function renderApproval(){const pending=state.pending;if(!pending||pending.requester===seat){if($('confirmDialog').open)$('confirmDialog').close();return}const dialog=$('confirmDialog');$('confirmTitle').textContent='Gegner bittet um Genehmigung';$('confirmText').textContent=pending.kind==='cleanup'?'Gesamtes Spielfeld, beide Hände und Ablagestapel zurücksetzen?':`Charakter ${pending.name||''} zurück in den Charakterstapel legen?`;if(!dialog.open)dialog.showModal()}
 function showDialog(title,image,buttons){openedHero=null;if($('cardDialog').open)$('cardDialog').close();const details=$('details');details.replaceChildren();const h=document.createElement('h3');h.textContent=title;details.append(h);if(image){const im=document.createElement('img');im.src=image;im.alt=title;im.onclick=()=>im.classList.toggle('zoomed');details.append(im)}$('actions').replaceChildren();for(const [label,fn] of buttons){const b=document.createElement('button');b.textContent=label;b.onclick=()=>{$('cardDialog').close();fn()};$('actions').append(b)}$('cardDialog').showModal()}
-function openHand(c){showDialog(c.name,c.image,[['Auf Magiefeld ausspielen',()=>act('play',{cardId:c.id})],['Karte löschen',()=>{if(confirm('Karte löschen?'))act('deleteCard',{cardId:c.id,zone:'hand'})}]] )}
+function openHand(c){showDialog(c.name,c.image,[['Auf Magiefeld ausspielen',()=>act('play',{cardId:c.id})],['Ins Deck mischen',()=>act('returnHand',{cardId:c.id})],['Abwerfen für +1 temporäre Energie',()=>act('offer',{cardId:c.id})]] )}
 function refreshOpenedHero(){
  if(!openedHero||!$('cardDialog').open)return;
  const {player,slot,id}=openedHero;
@@ -103,7 +104,7 @@ function drawHeroMenu(player,slot,h){
  const condition=document.createElement('div');condition.className='effect-chip';
  condition.textContent=h.exhausted?'Status: Erschöpft':'Status: Aktiv';details.append(condition);
  const buttons=[['Aktiv / Erschöpft',()=>act('exhaust',x)]];
- if(mine)buttons.push(['Bewegen',()=>{const to=prompt('Zielposition 1–3 Front, 4–6 Rück');if(to)act('move',{...x,to:Number(to)-1})}],['Zurück zum Charakterstapel (Anfrage)',()=>act('requestReturnHero',x)]);
+ if(mine)buttons.push(['Taktischer Wechsel',()=>{const options=[];for(let to=0;to<6;to++)if(Math.abs(Math.floor(to/3)-Math.floor(slot/3))+Math.abs(to%3-slot%3)===1)options.push([(to<3?'Front ':'Rück ')+(to%3+1)+(state.players[player].heroes[to]?' (tauschen)':''),()=>act('move',{...x,to})]);showDialog('Zielposition',null,options)}],state.phase==='setup'?['Zurück zur Auswahl',()=>act('unplace',x)]:['In Heldenablage',()=>act('fall',x)]);
  else buttons.push(['Angreifen',()=>{const from=prompt('Eigener Angreifer: 1–3 Front, 4–6 Rück');if(from)act('attack',{...x,from:Number(from)-1})}]);
  $('actions').replaceChildren();
  for(const [label,fn] of buttons){const btn=document.createElement('button');btn.textContent=label;btn.onclick=()=>{openedHero=null;$('cardDialog').close();fn()};$('actions').append(btn)}
@@ -157,7 +158,8 @@ window.addEventListener('error',e=>{console.error('TCG Fehler:',e.message);toast
 // ---- Main menu and local deckbuilder ----
 let builderDeck=null,builderStage='heroes',builderCards=[];
 function showPage(page){for(const id of ['home','lobby','deckbuilder','game'])$(id).hidden=id!==page;window.scrollTo(0,0)}
-$('goBattle').onclick=()=>{showPage('lobby');$('code').value=''};
+$('goAuto').onclick=()=>{autoMode=true;showPage('lobby');$('code').value=''};
+$('goBattle').onclick=()=>{autoMode=false;showPage('lobby');$('code').value=''};
 $('goBuilder').onclick=()=>{showPage('deckbuilder');showDeckList()};
 $('battleBack').onclick=()=>showPage('home');
 $('builderBack').onclick=()=>{if(!$('deckEditor').hidden){$('deckEditor').hidden=true;$('deckList').hidden=false}else showPage('home')};
@@ -215,7 +217,7 @@ async function loadSavedDeck(deck){
  try{
   const prepared=new Map();for(const c of selected)if(c.online&&!prepared.has(c.id)){const r=await fetch(variantImage(c,deck));if(!r.ok)throw Error('Kartenbild nicht verfügbar: '+c.name);prepared.set(c.id,await compressCard(await r.blob(),true));}
   await waitForState(()=>act('clearMyCards'));
-  let i=0;for(const c of selected){await waitForState(()=>act('import',{cards:[{name:c.name,image:prepared.get(c.id)||c.image,type:c.type,attack:c.attack,hp:c.hp}]}));i++;if(i%5===0||i===selected.length)toast(`Deck wird geladen: ${i}/${selected.length}`)}
+  let i=0;for(const c of selected){await waitForState(()=>act('import',{cards:[{name:c.name,image:prepared.get(c.id)||c.image,type:c.type,role:c.role,attackType:c.attackLabel,energy:c.energy,attack:c.attack,hp:c.hp}]}));i++;if(i%5===0||i===selected.length)toast(`Deck wird geladen: ${i}/${selected.length}`)}
   await waitForState(()=>act('shuffle'));
   toast(`Deck „${deck.name}“ geladen und gemischt`);
  }catch(e){toast('Laden unterbrochen: '+e.message+' (erneut laden)')}finally{$('loadDeck').disabled=false}
@@ -231,3 +233,5 @@ $('builderReload').onclick=async()=>{try{builderCards=await catalogCards();const
 async function catalogCards(){const base='https://bwekdstpefjaqzhzlzbg.supabase.co',key='sb_publishable__Y3QqMw-zlKc1lj5PSwC-Q_9CrE8h9T';const headers={apikey:key,'Content-Type':'application/json'};const factions={vrakthar:'Vrak’Thar',lichtreich:'Lichtreich',mondreich:'Mondreich',handwerkerland:'Handwerkerland',hafenstadt:'Hafenstadt',nordkontinent:'Nordkontinent'};try{let rows=[];for(let offset=0;;offset+=100){const r=await fetch(base+'/rest/v1/cards?published=eq.true&archived=eq.false&select=id,name,kind,role,attack_type,attack,health,energy_cost,image_path,editor_data,factions(name)&order=id&limit=100&offset='+offset,{headers});if(!r.ok)throw Error('Katalog nicht erreichbar');const batch=await r.json();rows.push(...batch);if(batch.length<100)break;}const vr=await fetch(base+'/rest/v1/card_variants?select=id,card_id,name,rarity,image_path&order=name',{headers});if(!vr.ok)throw Error('Varianten nicht erreichbar');const variants=await vr.json();const paths=[...new Set([...rows,...variants].map(c=>c.image_path).filter(Boolean))];const urls=new Map();for(let i=0;i<paths.length;i+=100){const r=await fetch(base+'/storage/v1/object/sign/card-images',{method:'POST',headers,body:JSON.stringify({paths:paths.slice(i,i+100),expiresIn:3600})});if(!r.ok)throw Error('Bildlinks nicht verfügbar');for(const j of await r.json()){if(j.signedURL)urls.set(j.path,base+'/storage/v1'+j.signedURL);}}const online=rows.filter(c=>urls.has(c.image_path)).map(c=>({id:c.id,name:c.name,type:c.kind==='hero'?'hero':'action',attack:c.attack||0,hp:c.health||1,role:c.role,faction:c.factions?.name||factions[c.editor_data?.settings?.palette]||'',attackLabel:({melee:'Nahkampf',ranged:'Fernkampf',magic:'Magie'})[c.attack_type],energy:c.energy_cost,image:urls.get(c.image_path),online:true,variants:variants.filter(v=>v.card_id===c.id&&urls.has(v.image_path)).map(v=>({...v,image:urls.get(v.image_path)}))})); $('builderOnlineStatus').textContent=`${online.length} veröffentlichte Datenbankkarten`+(online.length<rows.length?' · Einige Bilder fehlen.':'');return online;}catch(e){$('builderOnlineStatus').textContent='Online-Katalog nicht erreichbar. Bitte erneut versuchen.';throw e;}}
 
 function variantImage(c,deck){return c.variants?.find(v=>v.id===deck.artworks?.[c.id])?.image||c.image;}
+
+$('readySetup').onclick=()=>act('ready');$('startRoll').onclick=()=>act('rollStart');$('refill').onclick=()=>act('refill');$('activateAll').onclick=()=>act('activateAll');$('browseDeck').onclick=()=>act('browseDeck');function fallenView(i){showDialog('Heldenablage',null,state.players[i].fallen.map(c=>[c.name,()=>showDialog(c.name,c.image,[])]))}$('fallen').onclick=()=>fallenView(seat);$('enemyFallen').onclick=()=>fallenView(1-seat);
